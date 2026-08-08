@@ -233,6 +233,35 @@
   table.report-table tbody tr:nth-child(odd):not(.total-row){background:#FFFCF3;}
   table.report-table tbody tr:nth-child(even):not(.total-row){background:#FDF3F8;}
 
+  /* deductions (adelantos / uber-taxi) */
+  .ded-block{
+    background:#FDF6EC;border:1.5px dashed var(--gold);border-radius:0 0 10px 10px;
+    padding:10px 12px;margin-top:-1px;
+  }
+  .ded-list{margin-bottom:8px;}
+  .ded-item{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:6px 0;border-bottom:1px solid #F0E6CC;font-size:12.5px;
+  }
+  .ded-item:last-child{border-bottom:none;}
+  .ded-item .ded-info{display:flex;align-items:center;gap:6px;color:var(--ink);}
+  .ded-item .ded-amount{font-weight:800;color:var(--red);}
+  .ded-item .ded-del{background:none;border:none;color:#c9a3ac;cursor:pointer;font-size:14px;padding:2px 4px;}
+  .ded-item .ded-del:hover{color:var(--red);}
+  .ded-empty{font-size:12px;color:#a6976f;font-style:italic;padding:4px 0;}
+  .ded-form{display:grid;grid-template-columns:1fr 90px 110px;gap:6px;margin-bottom:6px;}
+  .ded-form input, .ded-form select{font-size:12.5px;padding:7px 8px;}
+  .ded-note-row{display:flex;gap:6px;margin-bottom:6px;}
+  .ded-note-row input{flex:1;}
+  .ded-summary{
+    display:flex;justify-content:space-between;font-size:12.5px;font-weight:800;
+    padding-top:6px;border-top:1.5px solid var(--gold);color:var(--ink);
+  }
+  .ded-summary .net{color:var(--green);}
+  @media (max-width:480px){
+    .ded-form{grid-template-columns:1fr;}
+  }
+
   /* colorful shareable schedule table */
   table.wa-table{
     width:100%;border-collapse:collapse;font-size:11.5px;
@@ -452,11 +481,17 @@ function emptyDayEntry(){return {on:false, start:'09:00', end:'17:00'};}
 function emptyWeekData(){
   const d = {};
   workers.forEach(w=>{
-    d[w.id] = {name:w.name, rate:w.rate, days:{}};
+    d[w.id] = {name:w.name, rate:w.rate, days:{}, deductions:[]};
     DAY_KEYS.forEach(k=>d[w.id].days[k] = emptyDayEntry());
   });
   return d;
 }
+const DEDUCTION_TYPES = {
+  advance: {label:'Adelanto', icon:'💵'},
+  uber: {label:'Uber / Taxi', icon:'🚕'},
+  other: {label:'Otro', icon:'📝'}
+};
+function dedId(){return 'd_' + Math.random().toString(36).slice(2,10);}
 
 /* ======================= AUTH ======================= */
 function showAuthError(msg){
@@ -721,6 +756,81 @@ function buildScheduleTableHTML(mondayISO){
     </table>
   `;
 }
+function buildDeductionsBlock(w, data){
+  const wdata = data[w.id];
+  const deds = wdata.deductions || [];
+  const todayISO = toISO(new Date());
+  let listHtml = '';
+  if(deds.length===0){
+    listHtml = `<div class="ded-empty">Sin adelantos ni descuentos esta semana</div>`;
+  }else{
+    const sorted = [...deds].sort((a,b)=> a.date.localeCompare(b.date));
+    sorted.forEach(d=>{
+      const t = DEDUCTION_TYPES[d.type] || DEDUCTION_TYPES.other;
+      listHtml += `
+      <div class="ded-item">
+        <div class="ded-info">${t.icon} <b>${t.label}</b> · ${fmtDateHuman(new Date(d.date+'T00:00:00'))}${d.note? ' · '+escapeHtml(d.note):''}</div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="ded-amount">-${money(d.amount)}</span>
+          <button class="ded-del" title="Eliminar" onclick="removeDeduction('${w.id}','${d.id}')">✕</button>
+        </div>
+      </div>`;
+    });
+  }
+  const dedTotal = deds.reduce((s,d)=>s+d.amount,0);
+  let weekHours = 0;
+  DAY_KEYS.forEach(k=>{
+    const entry = wdata.days[k];
+    if(entry && entry.on) weekHours += hoursFromRange(entry.start, entry.end);
+  });
+  const gross = weekHours * w.rate;
+  const net = gross - dedTotal;
+  return `
+    <div class="ded-block">
+      <div class="ded-list">${listHtml}</div>
+      <div class="ded-form">
+        <select id="ded-type-${w.id}">
+          <option value="advance">💵 Adelanto</option>
+          <option value="uber">🚕 Uber / Taxi</option>
+          <option value="other">📝 Otro</option>
+        </select>
+        <input type="number" id="ded-amount-${w.id}" placeholder="Monto" min="0" step="0.5">
+        <input type="date" id="ded-date-${w.id}" value="${todayISO}">
+      </div>
+      <div class="ded-note-row">
+        <input type="text" id="ded-note-${w.id}" placeholder="Nota (opcional)">
+        <button class="btn btn-outline" style="padding:6px 12px;white-space:nowrap;" onclick="addDeduction('${w.id}')">+ Agregar</button>
+      </div>
+      <div class="ded-summary">
+        <span>Descuentos: -${money(dedTotal)}</span>
+        <span class="net">Neto a pagar: ${money(net)}</span>
+      </div>
+    </div>
+  `;
+}
+async function addDeduction(workerId){
+  const type = document.getElementById('ded-type-'+workerId).value;
+  const amountEl = document.getElementById('ded-amount-'+workerId);
+  const amount = parseFloat(amountEl.value);
+  const date = document.getElementById('ded-date-'+workerId).value;
+  const note = document.getElementById('ded-note-'+workerId).value.trim();
+  if(!amount || amount<=0){ showToast('⚠️ Escribe un monto válido'); return; }
+  if(!date){ showToast('⚠️ Selecciona una fecha'); return; }
+  const mondayISO = toISO(currentMonday);
+  const data = weekCache[mondayISO];
+  if(!data[workerId].deductions) data[workerId].deductions = [];
+  data[workerId].deductions.push({id: dedId(), type, amount, date, note});
+  await saveWeek(mondayISO);
+  renderScheduleTab();
+}
+async function removeDeduction(workerId, deductionId){
+  if(!confirm('¿Eliminar este adelanto/descuento?')) return;
+  const mondayISO = toISO(currentMonday);
+  const data = weekCache[mondayISO];
+  data[workerId].deductions = (data[workerId].deductions||[]).filter(d=>d.id!==deductionId);
+  await saveWeek(mondayISO);
+  renderScheduleTab();
+}
 async function renderScheduleTab(){
   const el = document.getElementById('tab-schedule');
   el.innerHTML = `<div class="empty-state">Cargando horario...</div>`;
@@ -735,7 +845,8 @@ async function renderScheduleTab(){
 
   let blocksHtml = '';
   workers.forEach((w, idx)=>{
-    if(!data[w.id]) { data[w.id] = {name:w.name, rate:w.rate, days:{}}; DAY_KEYS.forEach(k=>data[w.id].days[k]=emptyDayEntry()); }
+    if(!data[w.id]) { data[w.id] = {name:w.name, rate:w.rate, days:{}, deductions:[]}; DAY_KEYS.forEach(k=>data[w.id].days[k]=emptyDayEntry()); }
+    if(!data[w.id].deductions) data[w.id].deductions = [];
     data[w.id].name = w.name; data[w.id].rate = w.rate; // keep denormalized copy fresh
     let weekTotalHours = 0;
     let rowsHtml = '';
@@ -761,6 +872,7 @@ async function renderScheduleTab(){
           <span>${weekTotalHours}h · ${money(weekTotalHours*w.rate)}</span>
         </div>
         <div class="day-grid">${rowsHtml}</div>
+        ${buildDeductionsBlock(w, data)}
       </div>`;
   });
 
@@ -997,7 +1109,7 @@ async function generateReport(){
 
   const {start, end, label} = getRange(period, value);
   const keys = await listAllWeekKeys();
-  const totals = {}; // workerId -> {name, rate, hours}
+  const totals = {}; // workerId -> {name, rate, hours, deductions:number, history:[]}
 
   await Promise.all(keys.map(async key=>{
     const mondayISO = key.replace('week:','');
@@ -1010,35 +1122,77 @@ async function generateReport(){
     }
     if(!data) return;
     const monday = new Date(mondayISO+'T00:00:00');
-    DAY_KEYS.forEach((dk, di)=>{
-      const date = addDays(monday, di);
-      if(date < start || date > end) return;
-      Object.keys(data).forEach(workerId=>{
-        if(workerFilter!=='all' && workerId!==workerFilter) return;
+    Object.keys(data).forEach(workerId=>{
+      if(workerFilter!=='all' && workerId!==workerFilter) return;
+      if(!totals[workerId]) totals[workerId] = {name:data[workerId].name, rate:data[workerId].rate, hours:0, deductions:0, history:[]};
+      DAY_KEYS.forEach((dk, di)=>{
+        const date = addDays(monday, di);
+        if(date < start || date > end) return;
         const entry = data[workerId].days[dk];
         if(entry && entry.on){
-          const hrs = hoursFromRange(entry.start, entry.end);
-          if(!totals[workerId]) totals[workerId] = {name:data[workerId].name, rate:data[workerId].rate, hours:0};
-          totals[workerId].hours += hrs;
+          totals[workerId].hours += hoursFromRange(entry.start, entry.end);
         }
+      });
+      (data[workerId].deductions||[]).forEach(d=>{
+        const dDate = new Date(d.date+'T00:00:00');
+        if(dDate < start || dDate > end) return;
+        totals[workerId].deductions += d.amount;
+        totals[workerId].history.push({...d, workerName: data[workerId].name});
       });
     });
   }));
 
   const rows = Object.values(totals);
-  let totalHours = 0, totalPay = 0;
+  let totalHours = 0, totalGross = 0, totalDed = 0, totalNet = 0;
   let rowsHtml = '';
   if(rows.length===0){
-    rowsHtml = `<tr><td colspan="3" style="text-align:center;color:#8a7ba8;">Sin horas registradas en este periodo</td></tr>`;
+    rowsHtml = `<tr><td colspan="5" style="text-align:center;color:#8a7ba8;">Sin actividad registrada en este periodo</td></tr>`;
   }else{
     rows.sort((a,b)=> (a.name||'').localeCompare(b.name||''));
     rows.forEach(r=>{
-      const pay = r.hours * r.rate;
-      totalHours += r.hours; totalPay += pay;
-      rowsHtml += `<tr><td>${escapeHtml(r.name||'(sin nombre)')}</td><td style="text-align:right;">${r.hours}h</td><td>${money(pay)}</td></tr>`;
+      const gross = r.hours * r.rate;
+      const net = gross - r.deductions;
+      totalHours += r.hours; totalGross += gross; totalDed += r.deductions; totalNet += net;
+      rowsHtml += `<tr>
+        <td>${escapeHtml(r.name||'(sin nombre)')}</td>
+        <td style="text-align:right;">${r.hours}h</td>
+        <td style="text-align:right;">${money(gross)}</td>
+        <td style="text-align:right;color:var(--red);">${r.deductions>0?'-'+money(r.deductions):money(0)}</td>
+        <td>${money(net)}</td>
+      </tr>`;
     });
   }
-  rowsHtml += `<tr class="total-row"><td>TOTAL</td><td style="text-align:right;">${totalHours}h</td><td>${money(totalPay)}</td></tr>`;
+  rowsHtml += `<tr class="total-row">
+    <td>TOTAL</td>
+    <td style="text-align:right;">${totalHours}h</td>
+    <td style="text-align:right;">${money(totalGross)}</td>
+    <td style="text-align:right;color:var(--red);">${totalDed>0?'-'+money(totalDed):money(0)}</td>
+    <td>${money(totalNet)}</td>
+  </tr>`;
+
+  // historial de pagos (adelantos y descuentos) del periodo
+  const allHistory = rows.flatMap(r=>r.history).sort((a,b)=> a.date.localeCompare(b.date));
+  let historyHtml = '';
+  if(allHistory.length===0){
+    historyHtml = `<div class="ded-empty" style="text-align:center;padding:12px 0;">Sin adelantos ni descuentos en este periodo</div>`;
+  }else{
+    let historyRows = '';
+    allHistory.forEach(h=>{
+      const t = DEDUCTION_TYPES[h.type] || DEDUCTION_TYPES.other;
+      historyRows += `<tr>
+        <td>${fmtDateHuman(new Date(h.date+'T00:00:00'))}</td>
+        <td>${escapeHtml(h.workerName||'(sin nombre)')}</td>
+        <td>${t.icon} ${t.label}</td>
+        <td>${h.note?escapeHtml(h.note):'—'}</td>
+        <td style="text-align:right;color:var(--red);">-${money(h.amount)}</td>
+      </tr>`;
+    });
+    historyHtml = `
+      <table class="report-table">
+        <thead><tr><th>Fecha</th><th>Trabajador</th><th>Tipo</th><th>Nota</th><th style="text-align:right;">Monto</th></tr></thead>
+        <tbody>${historyRows}</tbody>
+      </table>`;
+  }
 
   const reportId = 'report-capture';
   resultEl.innerHTML = `
@@ -1052,9 +1206,18 @@ async function generateReport(){
           </div>
         </div>
         <table class="report-table">
-          <thead><tr><th>Trabajador</th><th style="text-align:right;">Horas</th><th style="text-align:right;">Pago</th></tr></thead>
+          <thead><tr>
+            <th>Trabajador</th>
+            <th style="text-align:right;">Horas</th>
+            <th style="text-align:right;">Pago bruto</th>
+            <th style="text-align:right;">Descuentos</th>
+            <th>Neto a pagar</th>
+          </tr></thead>
           <tbody>${rowsHtml}</tbody>
         </table>
+        <div class="dot-divider"></div>
+        <h2 style="font-size:15px;">💸 Historial de pagos (adelantos y descuentos)</h2>
+        ${historyHtml}
       </div>
       <div class="btn-row">
         <button class="btn btn-purple" onclick="exportAsPDF('${reportId}','Reporte_Takolandia')">⬇ Exportar PDF</button>
