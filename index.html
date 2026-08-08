@@ -933,7 +933,31 @@ async function changeWeek(delta){
 }
 async function saveCurrentWeek(){
   const mondayISO = toISO(currentMonday);
+  const data = weekCache[mondayISO];
+  // Red de seguridad: si el usuario llenó un adelanto/descuento pero olvidó
+  // tocar "+ Agregar", lo capturamos aquí para que no se pierda al guardar.
+  let capturedPending = false;
+  workers.forEach(w=>{
+    const amountEl = document.getElementById('ded-amount-'+w.id);
+    if(!amountEl) return;
+    const amount = parseFloat(amountEl.value);
+    if(amount && amount > 0){
+      const typeEl = document.getElementById('ded-type-'+w.id);
+      const dateEl = document.getElementById('ded-date-'+w.id);
+      const noteEl = document.getElementById('ded-note-'+w.id);
+      const type = typeEl ? typeEl.value : 'other';
+      const date = (dateEl && dateEl.value) ? dateEl.value : toISO(new Date());
+      const note = noteEl ? noteEl.value.trim() : '';
+      if(!data[w.id].deductions) data[w.id].deductions = [];
+      data[w.id].deductions.push({id: dedId(), type, amount, date, note});
+      capturedPending = true;
+    }
+  });
   await saveWeek(mondayISO);
+  if(capturedPending){
+    showToast('✅ Horario y adelantos guardados');
+    renderScheduleTab();
+  }
 }
 function generateWhatsAppText(){
   const mondayISO = toISO(currentMonday);
