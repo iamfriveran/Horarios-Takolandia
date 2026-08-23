@@ -235,7 +235,7 @@
 
   /* deductions (adelantos / uber-taxi) */
   .ded-block{
-    background:#FDF6EC;border:1.5px dashed var(--gold);border-radius:0 0 10px 10px;
+    background:#FDF6EC;border:1.5px dashed var(--gold);border-bottom:none;
     padding:10px 12px;margin-top:-1px;
   }
   .ded-list{margin-bottom:8px;}
@@ -261,6 +261,19 @@
   @media (max-width:480px){
     .ded-form{grid-template-columns:1fr;}
   }
+
+  /* additions (propinas / bonos / otros) */
+  .add-block{
+    background:#F0FAF3;border:1.5px dashed var(--green);border-top:none;border-bottom:none;
+    padding:10px 12px;margin-top:-1px;
+  }
+  .add-item .add-amount{font-weight:800;color:var(--green);}
+  .net-summary-block{
+    background:var(--purple);color:#fff;border-radius:0 0 10px 10px;margin-top:-1px;
+    padding:10px 12px;display:flex;justify-content:flex-end;align-items:center;
+    font-family:'Baloo 2',sans-serif;font-weight:700;font-size:14px;
+  }
+  .net-summary-block b{color:var(--gold);font-size:16px;margin-left:6px;}
 
   /* colorful shareable schedule table */
   table.wa-table{
@@ -481,7 +494,7 @@ function emptyDayEntry(){return {on:false, start:'09:00', end:'17:00'};}
 function emptyWeekData(){
   const d = {};
   workers.forEach(w=>{
-    d[w.id] = {name:w.name, rate:w.rate, days:{}, deductions:[]};
+    d[w.id] = {name:w.name, rate:w.rate, days:{}, deductions:[], additions:[]};
     DAY_KEYS.forEach(k=>d[w.id].days[k] = emptyDayEntry());
   });
   return d;
@@ -492,6 +505,12 @@ const DEDUCTION_TYPES = {
   other: {label:'Otro', icon:'📝'}
 };
 function dedId(){return 'd_' + Math.random().toString(36).slice(2,10);}
+const ADDITION_TYPES = {
+  tip: {label:'Propina', icon:'💰'},
+  bonus: {label:'Bono', icon:'🎁'},
+  other: {label:'Otro', icon:'📝'}
+};
+function additionId(){return 'a_' + Math.random().toString(36).slice(2,10);}
 
 /* ======================= AUTH ======================= */
 function showAuthError(msg){
@@ -778,13 +797,6 @@ function buildDeductionsBlock(w, data){
     });
   }
   const dedTotal = deds.reduce((s,d)=>s+d.amount,0);
-  let weekHours = 0;
-  DAY_KEYS.forEach(k=>{
-    const entry = wdata.days[k];
-    if(entry && entry.on) weekHours += hoursFromRange(entry.start, entry.end);
-  });
-  const gross = weekHours * w.rate;
-  const net = gross - dedTotal;
   return `
     <div class="ded-block">
       <div class="ded-list">${listHtml}</div>
@@ -803,10 +815,66 @@ function buildDeductionsBlock(w, data){
       </div>
       <div class="ded-summary">
         <span>Descuentos: -${money(dedTotal)}</span>
-        <span class="net">Neto a pagar: ${money(net)}</span>
       </div>
     </div>
   `;
+}
+function buildAdditionsBlock(w, data){
+  const wdata = data[w.id];
+  const adds = wdata.additions || [];
+  const todayISO = toISO(new Date());
+  let listHtml = '';
+  if(adds.length===0){
+    listHtml = `<div class="ded-empty">Sin propinas ni bonos esta semana</div>`;
+  }else{
+    const sorted = [...adds].sort((a,b)=> a.date.localeCompare(b.date));
+    sorted.forEach(a=>{
+      const t = ADDITION_TYPES[a.type] || ADDITION_TYPES.other;
+      listHtml += `
+      <div class="ded-item add-item">
+        <div class="ded-info">${t.icon} <b>${t.label}</b> · ${fmtDateHuman(new Date(a.date+'T00:00:00'))}${a.note? ' · '+escapeHtml(a.note):''}</div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="add-amount">+${money(a.amount)}</span>
+          <button class="ded-del" title="Eliminar" onclick="removeAddition('${w.id}','${a.id}')">✕</button>
+        </div>
+      </div>`;
+    });
+  }
+  const addTotal = adds.reduce((s,a)=>s+a.amount,0);
+  return `
+    <div class="add-block">
+      <div class="ded-list">${listHtml}</div>
+      <div class="ded-form">
+        <select id="add-type-${w.id}">
+          <option value="tip">💰 Propina</option>
+          <option value="bonus">🎁 Bono</option>
+          <option value="other">📝 Otro</option>
+        </select>
+        <input type="number" id="add-amount-${w.id}" placeholder="Monto" min="0" step="0.5">
+        <input type="date" id="add-date-${w.id}" value="${todayISO}">
+      </div>
+      <div class="ded-note-row">
+        <input type="text" id="add-note-${w.id}" placeholder="Nota (opcional)">
+        <button class="btn btn-outline" style="padding:6px 12px;white-space:nowrap;" onclick="addAddition('${w.id}')">+ Agregar</button>
+      </div>
+      <div class="ded-summary">
+        <span style="color:var(--green);">Adicionales: +${money(addTotal)}</span>
+      </div>
+    </div>
+  `;
+}
+function buildNetSummaryBlock(w, data){
+  const wdata = data[w.id];
+  const dedTotal = (wdata.deductions||[]).reduce((s,d)=>s+d.amount,0);
+  const addTotal = (wdata.additions||[]).reduce((s,a)=>s+a.amount,0);
+  let weekHours = 0;
+  DAY_KEYS.forEach(k=>{
+    const entry = wdata.days[k];
+    if(entry && entry.on) weekHours += hoursFromRange(entry.start, entry.end);
+  });
+  const gross = weekHours * w.rate;
+  const net = gross - dedTotal + addTotal;
+  return `<div class="net-summary-block">Neto a pagar: <b>${money(net)}</b></div>`;
 }
 async function addDeduction(workerId){
   const type = document.getElementById('ded-type-'+workerId).value;
@@ -831,6 +899,29 @@ async function removeDeduction(workerId, deductionId){
   await saveWeek(mondayISO);
   renderScheduleTab();
 }
+async function addAddition(workerId){
+  const type = document.getElementById('add-type-'+workerId).value;
+  const amountEl = document.getElementById('add-amount-'+workerId);
+  const amount = parseFloat(amountEl.value);
+  const date = document.getElementById('add-date-'+workerId).value;
+  const note = document.getElementById('add-note-'+workerId).value.trim();
+  if(!amount || amount<=0){ showToast('⚠️ Escribe un monto válido'); return; }
+  if(!date){ showToast('⚠️ Selecciona una fecha'); return; }
+  const mondayISO = toISO(currentMonday);
+  const data = weekCache[mondayISO];
+  if(!data[workerId].additions) data[workerId].additions = [];
+  data[workerId].additions.push({id: additionId(), type, amount, date, note});
+  await saveWeek(mondayISO);
+  renderScheduleTab();
+}
+async function removeAddition(workerId, additionEntryId){
+  if(!confirm('¿Eliminar esta propina/bono?')) return;
+  const mondayISO = toISO(currentMonday);
+  const data = weekCache[mondayISO];
+  data[workerId].additions = (data[workerId].additions||[]).filter(a=>a.id!==additionEntryId);
+  await saveWeek(mondayISO);
+  renderScheduleTab();
+}
 async function renderScheduleTab(){
   const el = document.getElementById('tab-schedule');
   el.innerHTML = `<div class="empty-state">Cargando horario...</div>`;
@@ -845,8 +936,9 @@ async function renderScheduleTab(){
 
   let blocksHtml = '';
   workers.forEach((w, idx)=>{
-    if(!data[w.id]) { data[w.id] = {name:w.name, rate:w.rate, days:{}, deductions:[]}; DAY_KEYS.forEach(k=>data[w.id].days[k]=emptyDayEntry()); }
+    if(!data[w.id]) { data[w.id] = {name:w.name, rate:w.rate, days:{}, deductions:[], additions:[]}; DAY_KEYS.forEach(k=>data[w.id].days[k]=emptyDayEntry()); }
     if(!data[w.id].deductions) data[w.id].deductions = [];
+    if(!data[w.id].additions) data[w.id].additions = [];
     data[w.id].name = w.name; data[w.id].rate = w.rate; // keep denormalized copy fresh
     let weekTotalHours = 0;
     let rowsHtml = '';
@@ -873,6 +965,8 @@ async function renderScheduleTab(){
         </div>
         <div class="day-grid">${rowsHtml}</div>
         ${buildDeductionsBlock(w, data)}
+        ${buildAdditionsBlock(w, data)}
+        ${buildNetSummaryBlock(w, data)}
       </div>`;
   });
 
@@ -939,23 +1033,39 @@ async function saveCurrentWeek(){
   let capturedPending = false;
   workers.forEach(w=>{
     const amountEl = document.getElementById('ded-amount-'+w.id);
-    if(!amountEl) return;
-    const amount = parseFloat(amountEl.value);
-    if(amount && amount > 0){
-      const typeEl = document.getElementById('ded-type-'+w.id);
-      const dateEl = document.getElementById('ded-date-'+w.id);
-      const noteEl = document.getElementById('ded-note-'+w.id);
-      const type = typeEl ? typeEl.value : 'other';
-      const date = (dateEl && dateEl.value) ? dateEl.value : toISO(new Date());
-      const note = noteEl ? noteEl.value.trim() : '';
-      if(!data[w.id].deductions) data[w.id].deductions = [];
-      data[w.id].deductions.push({id: dedId(), type, amount, date, note});
-      capturedPending = true;
+    if(amountEl){
+      const amount = parseFloat(amountEl.value);
+      if(amount && amount > 0){
+        const typeEl = document.getElementById('ded-type-'+w.id);
+        const dateEl = document.getElementById('ded-date-'+w.id);
+        const noteEl = document.getElementById('ded-note-'+w.id);
+        const type = typeEl ? typeEl.value : 'other';
+        const date = (dateEl && dateEl.value) ? dateEl.value : toISO(new Date());
+        const note = noteEl ? noteEl.value.trim() : '';
+        if(!data[w.id].deductions) data[w.id].deductions = [];
+        data[w.id].deductions.push({id: dedId(), type, amount, date, note});
+        capturedPending = true;
+      }
+    }
+    const addAmountEl = document.getElementById('add-amount-'+w.id);
+    if(addAmountEl){
+      const amount = parseFloat(addAmountEl.value);
+      if(amount && amount > 0){
+        const typeEl = document.getElementById('add-type-'+w.id);
+        const dateEl = document.getElementById('add-date-'+w.id);
+        const noteEl = document.getElementById('add-note-'+w.id);
+        const type = typeEl ? typeEl.value : 'other';
+        const date = (dateEl && dateEl.value) ? dateEl.value : toISO(new Date());
+        const note = noteEl ? noteEl.value.trim() : '';
+        if(!data[w.id].additions) data[w.id].additions = [];
+        data[w.id].additions.push({id: additionId(), type, amount, date, note});
+        capturedPending = true;
+      }
     }
   });
   await saveWeek(mondayISO);
   if(capturedPending){
-    showToast('✅ Horario y adelantos guardados');
+    showToast('✅ Horario, adelantos y adicionales guardados');
     renderScheduleTab();
   }
 }
@@ -1148,7 +1258,7 @@ async function generateReport(){
     const monday = new Date(mondayISO+'T00:00:00');
     Object.keys(data).forEach(workerId=>{
       if(workerFilter!=='all' && workerId!==workerFilter) return;
-      if(!totals[workerId]) totals[workerId] = {name:data[workerId].name, rate:data[workerId].rate, hours:0, deductions:0, history:[]};
+      if(!totals[workerId]) totals[workerId] = {name:data[workerId].name, rate:data[workerId].rate, hours:0, deductions:0, additions:0, history:[]};
       DAY_KEYS.forEach((dk, di)=>{
         const date = addDays(monday, di);
         if(date < start || date > end) return;
@@ -1157,10 +1267,10 @@ async function generateReport(){
           totals[workerId].hours += hoursFromRange(entry.start, entry.end);
         }
       });
-      // Un adelanto/descuento cuenta para el reporte si su fecha cae dentro
-      // del rango solicitado, O (para reportes semanales) si pertenece a la
-      // semana de nómina consultada — así siempre coincide con el "Neto a
-      // pagar" que se muestra en la pestaña Horario para esa semana, sin
+      // Un adelanto/descuento/adicional cuenta para el reporte si su fecha cae
+      // dentro del rango solicitado, O (para reportes semanales) si pertenece
+      // a la semana de nómina consultada — así siempre coincide con el "Neto
+      // a pagar" que se muestra en la pestaña Horario para esa semana, sin
       // importar qué fecha exacta se le haya puesto al registrarlo.
       const weekEnd = addDays(monday, 6);
       const weekOverlapsRange = (period === 'week') && (monday <= end) && (weekEnd >= start);
@@ -1169,27 +1279,35 @@ async function generateReport(){
         const dateInRange = dDate >= start && dDate <= end;
         if(!dateInRange && !weekOverlapsRange) return;
         totals[workerId].deductions += d.amount;
-        totals[workerId].history.push({...d, workerName: data[workerId].name});
+        totals[workerId].history.push({...d, workerName: data[workerId].name, kind:'deduction'});
+      });
+      (data[workerId].additions||[]).forEach(a=>{
+        const aDate = new Date(a.date+'T00:00:00');
+        const dateInRange = aDate >= start && aDate <= end;
+        if(!dateInRange && !weekOverlapsRange) return;
+        totals[workerId].additions += a.amount;
+        totals[workerId].history.push({...a, workerName: data[workerId].name, kind:'addition'});
       });
     });
   }));
 
   const rows = Object.values(totals);
-  let totalHours = 0, totalGross = 0, totalDed = 0, totalNet = 0;
+  let totalHours = 0, totalGross = 0, totalDed = 0, totalAdd = 0, totalNet = 0;
   let rowsHtml = '';
   if(rows.length===0){
-    rowsHtml = `<tr><td colspan="5" style="text-align:center;color:#8a7ba8;">Sin actividad registrada en este periodo</td></tr>`;
+    rowsHtml = `<tr><td colspan="6" style="text-align:center;color:#8a7ba8;">Sin actividad registrada en este periodo</td></tr>`;
   }else{
     rows.sort((a,b)=> (a.name||'').localeCompare(b.name||''));
     rows.forEach(r=>{
       const gross = r.hours * r.rate;
-      const net = gross - r.deductions;
-      totalHours += r.hours; totalGross += gross; totalDed += r.deductions; totalNet += net;
+      const net = gross - r.deductions + r.additions;
+      totalHours += r.hours; totalGross += gross; totalDed += r.deductions; totalAdd += r.additions; totalNet += net;
       rowsHtml += `<tr>
         <td>${escapeHtml(r.name||'(sin nombre)')}</td>
         <td style="text-align:right;">${r.hours}h</td>
         <td style="text-align:right;">${money(gross)}</td>
         <td style="text-align:right;color:var(--red);">${r.deductions>0?'-'+money(r.deductions):money(0)}</td>
+        <td style="text-align:right;color:var(--green);">${r.additions>0?'+'+money(r.additions):money(0)}</td>
         <td>${money(net)}</td>
       </tr>`;
     });
@@ -1199,24 +1317,28 @@ async function generateReport(){
     <td style="text-align:right;">${totalHours}h</td>
     <td style="text-align:right;">${money(totalGross)}</td>
     <td style="text-align:right;color:var(--red);">${totalDed>0?'-'+money(totalDed):money(0)}</td>
+    <td style="text-align:right;color:var(--green);">${totalAdd>0?'+'+money(totalAdd):money(0)}</td>
     <td>${money(totalNet)}</td>
   </tr>`;
 
-  // historial de pagos (adelantos y descuentos) del periodo
+  // historial de movimientos (adelantos, descuentos, propinas y bonos) del periodo
   const allHistory = rows.flatMap(r=>r.history).sort((a,b)=> a.date.localeCompare(b.date));
   let historyHtml = '';
   if(allHistory.length===0){
-    historyHtml = `<div class="ded-empty" style="text-align:center;padding:12px 0;">Sin adelantos ni descuentos en este periodo</div>`;
+    historyHtml = `<div class="ded-empty" style="text-align:center;padding:12px 0;">Sin adelantos, descuentos, propinas ni bonos en este periodo</div>`;
   }else{
     let historyRows = '';
     allHistory.forEach(h=>{
-      const t = DEDUCTION_TYPES[h.type] || DEDUCTION_TYPES.other;
+      const isAddition = h.kind==='addition';
+      const t = isAddition ? (ADDITION_TYPES[h.type] || ADDITION_TYPES.other) : (DEDUCTION_TYPES[h.type] || DEDUCTION_TYPES.other);
+      const color = isAddition ? 'var(--green)' : 'var(--red)';
+      const sign = isAddition ? '+' : '-';
       historyRows += `<tr>
         <td>${fmtDateHuman(new Date(h.date+'T00:00:00'))}</td>
         <td>${escapeHtml(h.workerName||'(sin nombre)')}</td>
         <td>${t.icon} ${t.label}</td>
         <td>${h.note?escapeHtml(h.note):'—'}</td>
-        <td style="text-align:right;color:var(--red);">-${money(h.amount)}</td>
+        <td style="text-align:right;color:${color};">${sign}${money(h.amount)}</td>
       </tr>`;
     });
     historyHtml = `
@@ -1243,12 +1365,13 @@ async function generateReport(){
             <th style="text-align:right;">Horas</th>
             <th style="text-align:right;">Pago bruto</th>
             <th style="text-align:right;">Descuentos</th>
+            <th style="text-align:right;">Adicionales</th>
             <th>Neto a pagar</th>
           </tr></thead>
           <tbody>${rowsHtml}</tbody>
         </table>
         <div class="dot-divider"></div>
-        <h2 style="font-size:15px;">💸 Historial de pagos (adelantos y descuentos)</h2>
+        <h2 style="font-size:15px;">💸 Historial de movimientos (adelantos, descuentos, propinas y bonos)</h2>
         ${historyHtml}
       </div>
       <div class="btn-row">
