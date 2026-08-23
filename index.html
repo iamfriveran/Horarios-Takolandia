@@ -1157,9 +1157,17 @@ async function generateReport(){
           totals[workerId].hours += hoursFromRange(entry.start, entry.end);
         }
       });
+      // Un adelanto/descuento cuenta para el reporte si su fecha cae dentro
+      // del rango solicitado, O (para reportes semanales) si pertenece a la
+      // semana de nómina consultada — así siempre coincide con el "Neto a
+      // pagar" que se muestra en la pestaña Horario para esa semana, sin
+      // importar qué fecha exacta se le haya puesto al registrarlo.
+      const weekEnd = addDays(monday, 6);
+      const weekOverlapsRange = (period === 'week') && (monday <= end) && (weekEnd >= start);
       (data[workerId].deductions||[]).forEach(d=>{
         const dDate = new Date(d.date+'T00:00:00');
-        if(dDate < start || dDate > end) return;
+        const dateInRange = dDate >= start && dDate <= end;
+        if(!dateInRange && !weekOverlapsRange) return;
         totals[workerId].deductions += d.amount;
         totals[workerId].history.push({...d, workerName: data[workerId].name});
       });
