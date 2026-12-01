@@ -3,7 +3,16 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Takolandia — Horarios</title>
+<title>HorariosYPagos</title>
+<meta name="theme-color" content="#4A2C82">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="application-name" content="HorariosYPagos">
+<meta name="apple-mobile-web-app-title" content="HorariosYPagos">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -1512,7 +1521,8 @@ async function generateReport(){
     const monday = new Date(mondayISO+'T00:00:00');
     Object.keys(data).forEach(workerId=>{
       if(workerFilter!=='all' && workerId!==workerFilter) return;
-      if(!totals[workerId]) totals[workerId] = {name:data[workerId].name, rate:data[workerId].rate, hours:0, deductions:0, additions:0, history:[]};
+      if(!totals[workerId]){ const curW = workers.find(x=>x.id===workerId);
+      totals[workerId] = {name:(curW?curW.name:data[workerId].name), rate:(curW?curW.rate:data[workerId].rate), hours:0, deductions:0, additions:0, history:[]}; }
       DAY_KEYS.forEach((dk, di)=>{
         const date = addDays(monday, di);
         if(date < start || date > end) return;
@@ -1531,14 +1541,14 @@ async function generateReport(){
       (data[workerId].deductions||[]).forEach(d=>{
         const dDate = new Date(d.date+'T00:00:00');
         const dateInRange = dDate >= start && dDate <= end;
-        if(!dateInRange && !weekOverlapsRange) return;
+        if(period === 'week' ? !weekOverlapsRange : !dateInRange) return;
         totals[workerId].deductions += d.amount;
         totals[workerId].history.push({...d, workerName: data[workerId].name, kind:'deduction'});
       });
       (data[workerId].additions||[]).forEach(a=>{
         const aDate = new Date(a.date+'T00:00:00');
         const dateInRange = aDate >= start && aDate <= end;
-        if(!dateInRange && !weekOverlapsRange) return;
+        if(period === 'week' ? !weekOverlapsRange : !dateInRange) return;
         totals[workerId].additions += a.amount;
         totals[workerId].history.push({...a, workerName: data[workerId].name, kind:'addition'});
       });
@@ -1641,6 +1651,8 @@ async function init(){
   await loadWorkers();
   switchTab('workers');
 }
+
+if('serviceWorker' in navigator){ window.addEventListener('load', ()=>{ navigator.serviceWorker.register('sw.js').catch(e=>console.warn('SW', e)); }); }
 </script>
 </body>
 </html>
